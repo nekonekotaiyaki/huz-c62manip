@@ -17,6 +17,9 @@
 #define	WINDOW_H		(680)
 #define	FONT_SIZE		(22.0f)
 #define	FONT_BIG		(34.0f)
+#define	DPI_DEFAULT		(96.0f)			// 拡大率 100% のときの DPI 
+#define	TITLE_H			(40)			// タイトルバーの高さの見積もり 
+#define	FONT_SMALL		(16.0f)
 #define	MARGIN			(20.0f)
 #define	SIDE_W			(300.0f)		// 右の、起動するところの幅 
 #define	FOOT_H			(84.0f)			// 一覧の下に残す高さ 
@@ -116,6 +119,26 @@ static std::string LastLines(const std::string &text, s32 lines)
 }
 
 //--------------------------------------------------------------------------------------------------
+// BigButton
+// Desc		: 目立つボタンを出す 
+// Param	: 文字 
+//			: 幅 
+//			: 文字の大きさ 
+//			: 画面の拡大率 
+// Return	: 押されたら true 
+//--------------------------------------------------------------------------------------------------
+static bool BigButton(const char *text, f32 w, f32 size, f32 scale)
+{
+	ImGui::PushFont(nullptr, size);
+	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.44f, 0.14f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.57f, 0.21f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.88f, 0.68f, 0.30f, 1.0f));
+	bool result = ImGui::Button(text, ImVec2(w, 72.0f * scale));
+	ImGui::PopStyleColor(3);
+	ImGui::PopFont();
+	return (result);
+}
+//--------------------------------------------------------------------------------------------------
 // ManipApp
 // Desc		: コンストラクタ 
 // Param	: なし 
@@ -133,6 +156,8 @@ ManipApp::ManipApp()
 	mReady = false;
 	mRunning = false;
 	mIsDev = false;
+	mIsInserting = false;
+	mScale = 1.0f;
 	mPlayer = 0;
 	mCapture = -1;
 	mCaptureAll = false;
@@ -167,15 +192,31 @@ ManipApp::~ManipApp()
 //--------------------------------------------------------------------------------------------------
 s32 ManipApp::init(const char *home)
 {
+	// Windows に引き伸ばさせずに、自分で大きく描く。引き伸ばすと、文字がぼやける 
+	SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "system");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) != 0) {
 		return (-1);
 	}
-	mWindow = SDL_CreateWindow("Huz マニピュレータ", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, WINDOW_W, WINDOW_H,
+#ifdef _WIN32
+	f32 dpi = 0.0f;
+	if (SDL_GetDisplayDPI(0, nullptr, &dpi, nullptr) == 0) {
+		mScale = fmaxf(dpi / DPI_DEFAULT, 1.0f);
+	}
+
+	// 画面からはみ出すなら、小さくする 
+	SDL_Rect area;
+	if (SDL_GetDisplayUsableBounds(0, &area) == 0) {
+		mScale = fminf(mScale, fminf((f32)area.w / WINDOW_W, (f32)area.h / (WINDOW_H + TITLE_H)));
+	}
+#endif
+	s32 w = (s32)(WINDOW_W * mScale);
+	s32 h = (s32)(WINDOW_H * mScale);
+	mWindow = SDL_CreateWindow("Huz マニピュレータ", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
 		SDL_WINDOW_RESIZABLE);
 	if (!mWindow) {
 		return (-1);
 	}
-	SDL_SetWindowMinimumSize(mWindow, WINDOW_W, WINDOW_H);
+	SDL_SetWindowMinimumSize(mWindow, w, h);
 	mRenderer = SDL_CreateRenderer(mWindow, -1, SDL_RENDERER_PRESENTVSYNC);
 	if (!mRenderer) {
 		return (-1);
@@ -221,6 +262,7 @@ void ManipApp::run()
 			HandleEvent(&ev);
 		}
 		CheckProcess();
+		UpdateControl();
 		UpdateCapture();
 		if ((SDL_GetWindowFlags(mWindow) & SDL_WINDOW_MINIMIZED) == 0) {
 			Frame();
@@ -296,6 +338,8 @@ void ManipApp::SetStyle()
 	style.TabRounding = 4.0f;
 	style.FrameBorderSize = 1.0f;
 	style.WindowBorderSize = 0.0f;
+	style.ScaleAllSizes(mScale);
+	style.FontScaleDpi = mScale;
 
 	ImVec4 *color = style.Colors;
 	color[ImGuiCol_Text] = ImVec4(0.93f, 0.94f, 1.00f, 1.0f);
@@ -336,6 +380,7 @@ void ManipApp::HandleEvent(const SDL_Event *ev)
 		if ((dot != std::string::npos) && (SDL_strcasecmp(path.c_str() + dot, ".cde") == 0)) {
 			mSettings.addDisc(path);
 			Save();
+			Insert();			// 動いていれば、そのまま入れ替える 
 		}
 		else {
 			ShowMessage("CD として使えるのは、.cde ファイルだけです。");
@@ -385,18 +430,18 @@ void ManipApp::Frame()
 	const ImGuiViewport *view = ImGui::GetMainViewport();
 	ImGui::SetNextWindowPos(view->WorkPos);
 	ImGui::SetNextWindowSize(view->WorkSize);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(MARGIN, MARGIN));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(MARGIN * mScale, MARGIN * mScale));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
 	ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
 		ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
 	ImGui::PopStyleVar(2);
 
 	ImGui::BeginDisabled(!mReady);
-	f32 w = ImGui::GetContentRegionAvail().x - SIDE_W - MARGIN;
+	f32 w = ImGui::GetContentRegionAvail().x - ((SIDE_W + MARGIN) * mScale);
 	ImGui::BeginChild("left", ImVec2(w, 0.0f), ImGuiChildFlags_Borders);
 	DrawTabs();
 	ImGui::EndChild();
-	ImGui::SameLine(0.0f, MARGIN);
+	ImGui::SameLine(0.0f, MARGIN * mScale);
 	ImGui::BeginChild("right", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
 	DrawLaunch();
 	ImGui::EndChild();
@@ -468,8 +513,8 @@ void ManipApp::DrawDiscTab()
 	const std::vector<std::string> &discs = mSettings.discs();
 	s32 select = mSettings.selected();
 
-	ImGui::BeginChild("discs", ImVec2(0.0f, -FOOT_H), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
-	f32 rowH = (ImGui::GetTextLineHeight() * 2.0f) + 6.0f;
+	ImGui::BeginChild("discs", ImVec2(0.0f, -FOOT_H * mScale), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
+	f32 rowH = (ImGui::GetTextLineHeight() * 2.0f) + (6.0f * mScale);
 	for (s32 i = -1; i < (s32)discs.size(); i++) {
 		ImGui::PushID(i);
 		std::string path = (i < 0) ? "" : mSettings.fullPath(discs[i]);
@@ -483,8 +528,9 @@ void ManipApp::DrawDiscTab()
 		}
 		ImDrawList *draw = ImGui::GetWindowDrawList();
 		std::string note = (i < 0) ? "メニューだけを動かす" : (isLost ? "見つかりません: " + path : path);
-		draw->AddText(ImVec2(pos.x + 10.0f, pos.y + 1.0f), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
-		draw->AddText(mFont, 16.0f, ImVec2(pos.x + 10.0f, pos.y + ImGui::GetTextLineHeight() + 5.0f),
+		draw->AddText(ImVec2(pos.x + (10.0f * mScale), pos.y + mScale), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+		draw->AddText(mFont, FONT_SMALL * mScale,
+			ImVec2(pos.x + (10.0f * mScale), pos.y + ImGui::GetTextLineHeight() + (5.0f * mScale)),
 			ImGui::GetColorU32(isLost ? COLOR_WARN : COLOR_DIM), note.c_str());
 		ImGui::PopID();
 	}
@@ -516,7 +562,7 @@ void ManipApp::DrawDiscTab()
 		Save();
 	}
 	ImGui::EndDisabled();
-	ImGui::PushFont(nullptr, 16.0f);
+	ImGui::PushFont(nullptr, FONT_SMALL);
 	ImGui::TextColored(COLOR_DIM, ".cde ファイルを、このウィンドウにドロップしても、追加できます。");
 	ImGui::PopFont();
 }
@@ -538,7 +584,7 @@ void ManipApp::DrawPadTab()
 	}
 	const PADSETTING &pad = mSettings.pad(mPlayer);
 	static const char *const InputName[] = { "つながない", "キーボード", "コントローラー", "そのほか（設定ファイル）" };
-	ImGui::SameLine(0.0f, 30.0f);
+	ImGui::SameLine(0.0f, 30.0f * mScale);
 	ImGui::SetNextItemWidth(-1.0f);
 	if (ImGui::BeginCombo("##input", InputName[pad.input])) {
 		for (s32 i = PAD_INPUT_NONE; i <= PAD_INPUT_CONTROLLER; i++) {
@@ -557,7 +603,7 @@ void ManipApp::DrawPadTab()
 		ImGui::TextWrapped("上の欄で、使うものを選んでください。");
 		return;
 	}
-	ImGui::PushFont(nullptr, 16.0f);
+	ImGui::PushFont(nullptr, FONT_SMALL);
 	if (pad.input == PAD_INPUT_CONTROLLER) {
 		s32 index = mSettings.controllerIndex(mPlayer);
 		if (index < SDL_NumJoysticks()) {
@@ -574,7 +620,7 @@ void ManipApp::DrawPadTab()
 	ImGui::PopFont();
 
 	// 左の列と右の列に、半分ずつ並べる 
-	ImGui::BeginChild("buttons", ImVec2(0.0f, -(FOOT_H - 30.0f)), ImGuiChildFlags_NavFlattened);
+	ImGui::BeginChild("buttons", ImVec2(0.0f, -(FOOT_H - 30.0f) * mScale), ImGuiChildFlags_NavFlattened);
 	if (ImGui::BeginTable("table", 2)) {
 		const s32 half = SETTINGS_BUTTONS / 2;
 		for (s32 i = 0; i < SETTINGS_BUTTONS; i++) {
@@ -583,11 +629,11 @@ void ManipApp::DrawPadTab()
 			ImGui::PushID(button);
 			ImGui::AlignTextToFramePadding();
 			ImGui::TextUnformatted(Settings::buttonName(button));
-			ImGui::SameLine(95.0f);
+			ImGui::SameLine(95.0f * mScale);
 
 			// 同じものを2つのボタンに割り当てていたら、赤くして知らせる 
 			ImGui::PushStyleColor(ImGuiCol_Text, IsShared(pad, button) ? COLOR_WARN : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-			if (ImGui::Button((ButtonText(pad, button) + "##assign").c_str(), ImVec2(-8.0f, 0.0f))) {
+			if (ImGui::Button((ButtonText(pad, button) + "##assign").c_str(), ImVec2(-8.0f * mScale, 0.0f))) {
 				StartCapture(button, false);
 			}
 			ImGui::PopStyleColor();
@@ -610,7 +656,7 @@ void ManipApp::DrawPadTab()
 }
 //--------------------------------------------------------------------------------------------------
 // DrawLaunch
-// Desc		: 右の、起動するところ 
+// Desc		: 右の、起動するところ。動いている間は、ディスクの交換とリセットになる 
 // Param	: なし 
 // Return	: なし 
 //--------------------------------------------------------------------------------------------------
@@ -620,42 +666,71 @@ void ManipApp::DrawLaunch()
 	if (mSplash) {
 		ImGui::Image((ImTextureID)(intptr_t)mSplash, ImVec2(w, w * 240.0f / 256.0f));
 	}
-
-	ImGui::BeginDisabled(mRunning);
-	ImGui::PushFont(nullptr, FONT_BIG);
-	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.44f, 0.14f, 1.0f));
-	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.57f, 0.21f, 1.0f));
-	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.88f, 0.68f, 0.30f, 1.0f));
-	if (ImGui::Button("遊ぶ", ImVec2(w, 72.0f))) {
-		Launch(false);
+	if (mRunning) {
+		DrawRunButtons(w);
 	}
-	ImGui::PopStyleColor(3);
-	ImGui::PopFont();
-	if (ImGui::Button("開発（デバッガを待つ）", ImVec2(w, 0.0f))) {
-		Launch(true);
+	else {
+		DrawStartButtons(w);
 	}
-	ImGui::EndDisabled();
 	if (ImGui::Button("開発用のコマンド画面", ImVec2(w, 0.0f))) {
 		if (!hostos::openShell(mHome)) {
 			ShowMessage("コマンド画面を開けません。");
 		}
 	}
 
-	ImGui::PushFont(nullptr, 16.0f);
+	std::string disc = mInserted;
+	if (!mRunning) {
+		disc = (mSettings.selected() < 0) ? "" : mSettings.fullPath(mSettings.discs()[mSettings.selected()]);
+	}
+	ImGui::PushFont(nullptr, FONT_SMALL);
+	ImGui::PushTextWrapPos(0.0f);
 	if (mRunning) {
 		ImGui::TextColored(COLOR_GOLD, mIsDev ? "開発で動いています" : "遊んでいます");
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextColored(COLOR_DIM, "変えた設定は、次に起動したときから使われます。");
-		ImGui::PopTextWrapPos();
 	}
-	else {
-		s32 disc = mSettings.selected();
-		std::string name = (disc < 0) ? "なし" : DiscName(mSettings.fullPath(mSettings.discs()[disc]));
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextColored(COLOR_DIM, "CD: %s", name.c_str());
-		ImGui::PopTextWrapPos();
+	ImGui::TextColored(COLOR_DIM, mRunning ? "入っている CD: %s" : "CD: %s", disc.empty() ? "なし" : DiscName(disc).c_str());
+	if (mRunning) {
+		ImGui::TextColored(COLOR_DIM, "パッドの変更は、次に起動したときから使われます。");
 	}
+	ImGui::PopTextWrapPos();
 	ImGui::PopFont();
+}
+//--------------------------------------------------------------------------------------------------
+// DrawStartButtons
+// Desc		: 止まっているときのボタン 
+// Param	: 幅 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawStartButtons(f32 w)
+{
+	if (BigButton("遊ぶ", w, FONT_BIG, mScale)) {
+		Launch(false);
+	}
+	if (ImGui::Button("開発（デバッガを待つ）", ImVec2(w, 0.0f))) {
+		Launch(true);
+	}
+}
+//--------------------------------------------------------------------------------------------------
+// DrawRunButtons
+// Desc		: 動いているときのボタン 
+// Param	: 幅 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawRunButtons(f32 w)
+{
+	// 一覧で選んだだけでは入れ替えない。遊んでいる途中で、うっかり抜かないように 
+	s32 select = mSettings.selected();
+	std::string disc = (select < 0) ? "" : mSettings.fullPath(mSettings.discs()[select]);
+	bool isReady = mControl.isReady() && !mControl.isBusy();
+	ImGui::BeginDisabled(!isReady || (disc == mInserted));
+	if (BigButton(disc.empty() ? "CD を取り出す" : "CD を入れ替える", w, FONT_SIZE + 4.0f, mScale)) {
+		Insert();
+	}
+	ImGui::EndDisabled();
+	ImGui::BeginDisabled(!isReady || mIsDev);
+	if (ImGui::Button("リセット", ImVec2(w, 0.0f))) {
+		mControl.reset();
+	}
+	ImGui::EndDisabled();
 }
 //--------------------------------------------------------------------------------------------------
 // DrawCapture
@@ -687,7 +762,7 @@ void ManipApp::DrawCapture()
 	if ((pad.input == PAD_INPUT_CONTROLLER) && !mJoy) {
 		ImGui::TextColored(COLOR_WARN, "コントローラーが、つながっていません。");
 	}
-	ImGui::Dummy(ImVec2(420.0f, 6.0f));
+	ImGui::Dummy(ImVec2(420.0f * mScale, 6.0f * mScale));
 	if (ImGui::Button("割り当てなし")) {
 		Assign(-1);
 	}
@@ -719,11 +794,11 @@ void ManipApp::DrawMessage()
 	if (!ImGui::BeginPopupModal("message", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
 		return;
 	}
-	ImGui::PushTextWrapPos(WINDOW_W * 0.7f);
+	ImGui::PushTextWrapPos(WINDOW_W * 0.7f * mScale);
 	ImGui::TextUnformatted(mMessage.c_str());
 	ImGui::PopTextWrapPos();
-	ImGui::Dummy(ImVec2(0.0f, 6.0f));
-	if (ImGui::Button("閉じる", ImVec2(160.0f, 0.0f))) {
+	ImGui::Dummy(ImVec2(0.0f, 6.0f * mScale));
+	if (ImGui::Button("閉じる", ImVec2(160.0f * mScale, 0.0f))) {
 		mMessage.clear();
 		ImGui::CloseCurrentPopup();
 	}
@@ -762,6 +837,49 @@ void ManipApp::Launch(bool isDev)
 	}
 	mRunning = true;
 	mIsDev = isDev;
+	s32 select = mSettings.selected();
+	mInserted = (select < 0) ? "" : mSettings.fullPath(mSettings.discs()[select]);
+	if (!hostos::fileExists(mInserted)) {
+		mInserted.clear();
+	}
+	mIsInserting = false;
+	mControl.start(mSettings.controlPort(isDev));
+}
+//--------------------------------------------------------------------------------------------------
+// Insert
+// Desc		: 動いている huz のディスクを、一覧で選んでいるものに入れ替える。結果は UpdateControl で見る 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::Insert()
+{
+	if (!mRunning || !mControl.isReady() || mControl.isBusy()) {
+		return;
+	}
+	s32 select = mSettings.selected();
+	mInserting = (select < 0) ? "" : mSettings.fullPath(mSettings.discs()[select]);
+	mIsInserting = true;
+	mControl.disc(mInserting);
+}
+//--------------------------------------------------------------------------------------------------
+// UpdateControl
+// Desc		: huz との通信を進めて、頼んだことの結果を見る。毎フレーム呼ぶ 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::UpdateControl()
+{
+	mControl.update();
+	bool isOk;
+	while (mControl.reply(&isOk)) {
+		if (mIsInserting && isOk) {
+			mInserted = mInserting;
+		}
+		else if (mIsInserting) {
+			ShowMessage("この CD は使えません。\n\n" + mInserting);
+		}
+		mIsInserting = false;
+	}
 }
 //--------------------------------------------------------------------------------------------------
 // CheckProcess
@@ -775,6 +893,7 @@ void ManipApp::CheckProcess()
 		return;
 	}
 	mRunning = false;
+	mControl.stop();
 	if (mHuz.exitCode() == 0) {
 		return;
 	}

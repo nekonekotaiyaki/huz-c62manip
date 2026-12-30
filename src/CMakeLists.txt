@@ -3,6 +3,8 @@
 # 画面を使わないもの。テストからも使う
 add_library(c62manip_core STATIC
 	app/types.h
+	app/control.h
+	app/control.cpp
 	app/hostos.h
 	app/hostos.cpp
 	app/padcapture.h
@@ -17,7 +19,7 @@ target_link_libraries(c62manip_core PUBLIC
 	nlohmann_json
 )
 if(WIN32)
-	target_link_libraries(c62manip_core PUBLIC comdlg32)
+	target_link_libraries(c62manip_core PUBLIC comdlg32 ws2_32)
 endif()
 
 # 実行ファイル。WIN32 は、コンソールを出さない印

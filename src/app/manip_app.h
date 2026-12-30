@@ -5,6 +5,7 @@
 #ifndef	__C62MANIP_MANIP_APP_H__
 #define	__C62MANIP_MANIP_APP_H__
 
+#include "control.h"
 #include "hostos.h"
 #include "padcapture.h"
 #include "settings.h"
@@ -39,11 +40,15 @@ private:
 	void DrawDiscTab();
 	void DrawPadTab();
 	void DrawLaunch();
+	void DrawStartButtons(f32 w);
+	void DrawRunButtons(f32 w);
 	void DrawCapture();
 	void DrawMessage();
 
 	void Save();
 	void Launch(bool isDev);
+	void Insert();
+	void UpdateControl();
 	void CheckProcess();
 	void ShowMessage(const std::string &text);
 
@@ -61,6 +66,7 @@ private:
 	ImFont *mFont;
 	bool mImgui;				// ImGui を始めたか 
 	bool mQuit;
+	f32 mScale;					// 画面の拡大率（Windows の設定。100% なら 1） 
 
 	std::string mHome;			// huz フォルダー 
 	bool mReady;				// 設定が読めたか 
@@ -69,6 +75,10 @@ private:
 	Process mHuz;
 	bool mRunning;				// huz が動いているか 
 	bool mIsDev;				// 開発で起動したか 
+	Control mControl;			// 動いている huz への依頼 
+	std::string mInserted;		// 今、huz に入っている CD（絶対パス）。空なら、なし 
+	std::string mInserting;		// 入れ替えを頼んでいる CD 
+	bool mIsInserting;
 
 	s32 mPlayer;				// 画面に出しているパッド（0=1P） 
 	s32 mCapture;				// 割り当て中のボタン。-1 なら、割り当て中ではない 

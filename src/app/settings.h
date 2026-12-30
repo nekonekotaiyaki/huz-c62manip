@@ -48,6 +48,9 @@ public:
 	void selectDisc(s32 index);
 	std::string fullPath(const std::string &path) const;
 
+	// 動いている huz を操作するための、ポート番号。設定で止めてあれば 0 
+	s32 controlPort(bool isDev) const;
+
 	const PADSETTING &pad(s32 player) const { return (mPad[player]); }
 	void setPad(s32 player, const PADSETTING &pad);
 	s32 controllerIndex(s32 player) const;
@@ -61,6 +64,7 @@ private:
 	bool LoadFile(const char *name, JSON *data);
 	bool SaveFile(const char *name, const JSON &data, JSON *saved);
 	void ReadPad(s32 player);
+	void EnableControl(JSON *data);
 	void ApplyPad(s32 player, JSON *data);
 
 	std::string mHome;

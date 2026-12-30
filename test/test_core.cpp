@@ -92,13 +92,15 @@ static void TestSettings()
 	Settings s;
 	CHECK(!s.load(home));				// ファイルがない 
 	const std::string first = "// メモ\n{ \"video\": { \"window_scale\": 3 }, \"kp0\": { \"dev\": \"pad00\" }, "
-		"\"pad00\": { \"input\": \"keyboard\", \"b1\": 29 }, \"cdrom\": { \"cde\": \"\" } }";
+		"\"pad00\": { \"input\": \"keyboard\", \"b1\": 29 }, \"cdrom\": { \"cde\": \"\" }, \"control\": { \"enable\": true } }";
 	CHECK(hostos::writeFile(play, first));
 	CHECK(hostos::writeFile(home + "/user/dev.cfg", "{ \"rom\": { \"path\": \"rom/rom.bin\" }, \"cdrom\": 1 }"));
 	CHECK(s.load(home));
 	CHECK(s.discs().empty() && (s.selected() == -1));
 	CHECK((s.pad(0).input == PAD_INPUT_KEYBOARD) && (s.pad(0).button[4] == 29) && (s.pad(0).button[5] == -1));
 	CHECK(s.pad(1).input == PAD_INPUT_NONE);
+
+	CHECK((s.controlPort(false) == 6272) && (s.controlPort(true) == 0));
 
 	// 変わっていないファイルは、書かない（コメントが残る） 
 	CHECK(s.save());
@@ -110,6 +112,9 @@ static void TestSettings()
 	CHECK((s.discs().size() == 1) && (s.discs()[0] == "cd/a/CDEM.CDE") && (s.selected() == 0));
 	s.addDisc(home + "2/猫.cde");
 	CHECK((s.discs().size() == 2) && (s.discs()[1] == home + "2/猫.cde") && (s.selected() == 1));
+
+	// 動いている huz の操作。書いていなければ、使うようにする 
+	CHECK((s.controlPort(false) == 6272) && (s.controlPort(true) == 6272));
 
 	// コントローラー。番号の小さい定義から、つないだ順 
 	PADSETTING pad = s.pad(1);
@@ -145,10 +150,11 @@ static void TestSettings()
 	CHECK((t.selected() == -1) && t.discs().empty());
 
 	// マウスの設定には、触らない 
-	CHECK(hostos::writeFile(play, "{ \"kp0\": { \"dev\": \"mouse00\" } }"));
+	CHECK(hostos::writeFile(play, "{ \"kp0\": { \"dev\": \"mouse00\" }, \"control\": { \"enable\": false } }"));
 	CHECK(t.load(home) && (t.pad(0).input == PAD_INPUT_OTHER));
 	t.setPad(0, t.pad(0));
 	CHECK(t.save() && hostos::readFile(play, &text) && (text.find("mouse00") != std::string::npos));
+	CHECK(t.controlPort(false) == 0);			// 手で止めてあれば、そのまま 
 
 	// 壊れたファイルは、書き換えない 
 	CHECK(hostos::writeFile(play, "{ こわれた"));

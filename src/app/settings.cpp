@@ -3,6 +3,7 @@
 // Desc		: 設定ファイルの読み書き 
 //--------------------------------------------------------------------------------------------------
 #include "settings.h"
+#include "control.h"
 #include "hostos.h"
 #include <filesystem>
 
@@ -146,6 +147,8 @@ bool Settings::save()
 	std::string disc = (mSelected >= 0) ? mDiscs[mSelected] : "";
 	Section(&mPlay, "cdrom")["cde"] = disc;
 	Section(&mDev, "cdrom")["cde"] = disc;
+	EnableControl(&mPlay);
+	EnableControl(&mDev);
 	mManip["discs"] = mDiscs;
 	mError.clear();
 	return (SaveFile(FILE_PLAY, mPlay, &mSavedPlay) && SaveFile(FILE_DEV, mDev, &mSavedDev) &&
@@ -211,6 +214,25 @@ std::string Settings::fullPath(const std::string &path) const
 {
 	std::filesystem::path full = std::filesystem::u8path(mHome) / std::filesystem::u8path(path);
 	return (full.lexically_normal().generic_u8string());
+}
+//--------------------------------------------------------------------------------------------------
+// controlPort
+// Desc		: 動いている huz を操作するための、ポート番号 
+// Param	: 開発の設定なら true 
+// Return	: ポート番号。設定で止めてあれば 0 
+//--------------------------------------------------------------------------------------------------
+s32 Settings::controlPort(bool isDev) const
+{
+	const JSON &data = isDev ? mDev : mPlay;
+	if (!data.contains("control") || !data["control"].is_object()) {
+		return (0);
+	}
+	const JSON &control = data["control"];
+	if (!control.contains("enable") || (control["enable"] != true)) {
+		return (0);
+	}
+	bool hasPort = control.contains("port") && control["port"].is_number_integer();
+	return (hasPort ? control["port"].get<s32>() : CONTROL_PORT_DEFAULT);
 }
 //--------------------------------------------------------------------------------------------------
 // setPad
@@ -342,6 +364,19 @@ void Settings::ReadPad(s32 player)
 	for (s32 i = 0; i < SETTINGS_BUTTONS; i++) {
 		const char *key = sButton[i].key;
 		pad->button[i] = (section.contains(key) && section[key].is_number_integer()) ? section[key].get<s32>() : -1;
+	}
+}
+//--------------------------------------------------------------------------------------------------
+// EnableControl
+// Desc		: 動いている huz を操作できるようにする。手で false と書いてあれば、そのままにする 
+// Param	: 書き先 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void Settings::EnableControl(JSON *data)
+{
+	JSON &control = Section(data, "control");
+	if (!control.contains("enable")) {
+		control["enable"] = true;
 	}
 }
 //--------------------------------------------------------------------------------------------------

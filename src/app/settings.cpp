@@ -56,6 +56,17 @@ static std::string GetString(const nlohmann::ordered_json &data, const std::stri
 	return ((s.contains(key) && s[key].is_string()) ? s[key].get<std::string>() : "");
 }
 //--------------------------------------------------------------------------------------------------
+// HasBackup
+// Desc		: [backup] に、項目が書いてあるか。なければ、huz は決まった名前のファイルを使う 
+// Param	: データ 
+//			: キー 
+// Return	: 真偽 
+//--------------------------------------------------------------------------------------------------
+static bool HasBackup(const nlohmann::ordered_json &data, const char *key)
+{
+	return (data.contains("backup") && data["backup"].is_object() && data["backup"].contains(key));
+}
+//--------------------------------------------------------------------------------------------------
 // Section
 // Desc		: 書き換えるセクションを出す。なければ作る 
 // Param	: データ 
@@ -214,6 +225,37 @@ std::string Settings::fullPath(const std::string &path) const
 {
 	std::filesystem::path full = std::filesystem::u8path(mHome) / std::filesystem::u8path(path);
 	return (full.lexically_normal().generic_u8string());
+}
+//--------------------------------------------------------------------------------------------------
+// sram
+// Desc		: 内蔵のバックアップメモリのファイル 
+// Param	: なし 
+// Return	: パス。空なら、なし 
+//--------------------------------------------------------------------------------------------------
+std::string Settings::sram() const
+{
+	return (HasBackup(mPlay, "sram") ? GetString(mPlay, "backup", "sram") : "PCFXBACK.RAM");
+}
+//--------------------------------------------------------------------------------------------------
+// card
+// Desc		: 挿しているカードのファイル 
+// Param	: なし 
+// Return	: パス。空なら、なし 
+//--------------------------------------------------------------------------------------------------
+std::string Settings::card() const
+{
+	return (HasBackup(mPlay, "card") ? GetString(mPlay, "backup", "card") : "PCFXCARD.RAM");
+}
+//--------------------------------------------------------------------------------------------------
+// setCard
+// Desc		: カードを差し替える 
+// Param	: パス。空なら、挿さない 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void Settings::setCard(const std::string &path)
+{
+	Section(&mPlay, "backup")["card"] = path;
+	Section(&mDev, "backup")["card"] = path;
 }
 //--------------------------------------------------------------------------------------------------
 // controlPort

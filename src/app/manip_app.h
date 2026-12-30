@@ -8,6 +8,7 @@
 #include "control.h"
 #include "hostos.h"
 #include "padcapture.h"
+#include "savedata.h"
 #include "settings.h"
 #include <string>
 
@@ -39,6 +40,11 @@ private:
 	void DrawTabs();
 	void DrawDiscTab();
 	void DrawPadTab();
+	void DrawSaveTab();
+	void DrawCards();
+	void DrawArchives();
+	void DrawNewCard();
+	void DrawRestore();
 	void DrawLaunch();
 	void DrawStartButtons(f32 w);
 	void DrawRunButtons(f32 w);
@@ -52,6 +58,7 @@ private:
 	void CheckProcess();
 	void ShowMessage(const std::string &text);
 
+	void LoadSaveData();
 	void SetInput(PadInput input);
 	std::string ButtonText(const PADSETTING &pad, s32 button) const;
 	void StartCapture(s32 button, bool isAll);
@@ -79,6 +86,13 @@ private:
 	std::string mInserted;		// 今、huz に入っている CD（絶対パス）。空なら、なし 
 	std::string mInserting;		// 入れ替えを頼んでいる CD 
 	bool mIsInserting;
+
+	SaveData mSaveData;
+	bool mIsSaveShown;			// 前のフレームで、セーブデータの画面を出していたか 
+	s32 mArchive;				// 選んでいる控え。-1 なら、なし 
+	bool mIsNewCard;			// カードの名前を聞いているか 
+	bool mIsRestore;			// 控えに戻してよいか、聞いているか 
+	char mCardName[64];
 
 	s32 mPlayer;				// 画面に出しているパッド（0=1P） 
 	s32 mCapture;				// 割り当て中のボタン。-1 なら、割り当て中ではない 

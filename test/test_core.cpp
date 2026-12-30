@@ -4,6 +4,7 @@
 //--------------------------------------------------------------------------------------------------
 #include "app/hostos.h"
 #include "app/padcapture.h"
+#include "app/savedata.h"
 #include "app/settings.h"
 #include <filesystem>
 #include <stdio.h>
@@ -113,6 +114,11 @@ static void TestSettings()
 	s.addDisc(home + "2/猫.cde");
 	CHECK((s.discs().size() == 2) && (s.discs()[1] == home + "2/猫.cde") && (s.selected() == 1));
 
+	// カード。両方の設定に書く 
+	CHECK((s.sram() == "PCFXBACK.RAM") && (s.card() == "PCFXCARD.RAM"));
+	s.setCard("user/cards/猫.RAM");
+	CHECK(s.card() == "user/cards/猫.RAM");
+
 	// 動いている huz の操作。書いていなければ、使うようにする 
 	CHECK((s.controlPort(false) == 6272) && (s.controlPort(true) == 6272));
 
@@ -163,6 +169,76 @@ static void TestSettings()
 	fs::remove_all(fs::u8path(home));
 }
 //--------------------------------------------------------------------------------------------------
+// TestSaveData
+// Desc		: カードを作る、控えを取る、戻す 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+static void TestSaveData()
+{
+	namespace fs = std::filesystem;
+	const std::string home = fs::absolute(fs::u8path("t_save 表")).generic_u8string();
+	const std::string sram = "user/PCFXBACK.RAM";
+	fs::remove_all(fs::u8path(home));
+	fs::create_directories(fs::u8path(home + "/user"));
+	std::string text;
+	std::string path;
+
+	// まだ何もない 
+	SaveData s;
+	s.load(home, sram, SAVEDATA_FIRST_CARD);
+	CHECK((s.sram().sizeKb == 0) && (s.cards().size() == 1) && s.archives().empty());
+	CHECK(!s.backup() && !s.error().empty());
+
+	// カード 
+	CHECK(s.createCard("RPG用 ネコ", &path) && (path == "user/cards/RPG用 ネコ.RAM"));
+	CHECK(hostos::readFile(home + "/" + path, &text) && (text.size() == 128 * 1024) && (text.compare(3, 8, "PCFXCard") == 0));
+	s.load(home, sram, path);
+	CHECK((s.cards().size() == 1) && (s.cards()[0].name == "RPG用 ネコ") && (s.cards()[0].sizeKb == 128) && (s.cards()[0].count == 0));
+	static const char *const Bad[] = { "", "a/b", "a:b", "..", " a", "a ", "NUL", "com1", "rpg用 ネコ" };
+	for (const char *name : Bad) {
+		CHECK(!s.createCard(name, &path));
+	}
+
+	// 控えを取って、変えてから、戻す 
+	std::string first = text;
+	first.replace((1 + 12) * 128, 12, "GAME    FSW\x10");
+	CHECK(hostos::writeFile(home + "/" + sram, std::string(32768, 'a')));
+	CHECK(hostos::writeFile(home + "/" SAVEDATA_FIRST_CARD, first));
+	s.load(home, sram, "");
+	CHECK((s.sram().count == -1) && (s.cards().size() == 2) && (s.cards()[0].count == 1));
+	CHECK(s.backup());
+	CHECK(hostos::writeFile(home + "/" + sram, std::string(32768, 'b')));
+	fs::remove(fs::u8path(home + "/" SAVEDATA_FIRST_CARD));
+	CHECK(s.createCard("あと", &path));
+	s.load(home, sram, "");
+	CHECK((s.archives().size() == 1) && (s.cards().size() == 2));
+	CHECK(s.restore(0));
+	CHECK(hostos::readFile(home + "/" + sram, &text) && (text == std::string(32768, 'a')));
+	CHECK(hostos::readFile(home + "/" SAVEDATA_FIRST_CARD, &text) && (text == first));
+	s.load(home, sram, "");
+	CHECK((s.cards().size() == 3) && (s.archives().size() == 2));
+
+	// 戻す前のものも、控えにある 
+	bool isFound = false;
+	for (const SaveData::ARCHIVE &archive : s.archives()) {
+		if (archive.name.find("戻す前") != std::string::npos) {
+			isFound = hostos::readFile(home + "/user/backup/" + archive.folder + "/PCFXBACK.RAM", &text) && (text[0] == 'b');
+		}
+	}
+	CHECK(isFound);
+
+	// 壊れた控えには、戻さない 
+	fs::create_directories(fs::u8path(home + "/user/backup/20990101-000000/cards"));
+	CHECK(hostos::writeFile(home + "/user/backup/20990101-000000/PCFXBACK.RAM", std::string(32768, 'c')));
+	CHECK(hostos::writeFile(home + "/user/backup/20990101-000000/cards/x.RAM", "broken"));
+	s.load(home, sram, "");
+	CHECK((s.archives().size() == 3) && (s.archives()[0].name == "2099年1月1日 00:00:00"));
+	CHECK(!s.restore(0));
+	CHECK(hostos::readFile(home + "/" + sram, &text) && (text[0] == 'a'));
+	fs::remove_all(fs::u8path(home));
+}
+//--------------------------------------------------------------------------------------------------
 // main
 // Desc		: エントリ 
 // Param	: なし 
@@ -172,6 +248,7 @@ int main()
 {
 	TestCapture();
 	TestSettings();
+	TestSaveData();
 	printf("%s\n", (sFail == 0) ? "OK" : "NG");
 	return (sFail);
 }

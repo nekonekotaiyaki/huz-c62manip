@@ -23,6 +23,8 @@
 #define	MARGIN			(20.0f)
 #define	SIDE_W			(300.0f)		// 右の、起動するところの幅 
 #define	FOOT_H			(84.0f)			// 一覧の下に残す高さ 
+#define	CARDS_H			(180.0f)		// カードの一覧の高さ 
+#define	ARCHIVE_FOOT_H	(48.0f)
 #define	IDLE_WAIT		(100)			// 裏にいるときの待ち（ミリ秒）。huz の邪魔をしないため 
 #define	LOG_LINES		(8)				// 知らせに出す、記録の行数 
 
@@ -158,6 +160,11 @@ ManipApp::ManipApp()
 	mIsDev = false;
 	mIsInserting = false;
 	mScale = 1.0f;
+	mIsSaveShown = false;
+	mArchive = -1;
+	mIsNewCard = false;
+	mIsRestore = false;
+	mCardName[0] = 0;
 	mPlayer = 0;
 	mCapture = -1;
 	mCaptureAll = false;
@@ -448,6 +455,8 @@ void ManipApp::Frame()
 	ImGui::EndDisabled();
 
 	DrawCapture();
+	DrawNewCard();
+	DrawRestore();
 	DrawMessage();
 	ImGui::End();
 
@@ -500,6 +509,15 @@ void ManipApp::DrawTabs()
 		DrawPadTab();
 		ImGui::EndTabItem();
 	}
+	bool isShown = ImGui::BeginTabItem("セーブデータ");
+	if (isShown) {
+		if (!mIsSaveShown) {
+			LoadSaveData();			// 遊んだあとは、変わっている 
+		}
+		DrawSaveTab();
+		ImGui::EndTabItem();
+	}
+	mIsSaveShown = isShown;
 	ImGui::EndTabBar();
 }
 //--------------------------------------------------------------------------------------------------
@@ -655,6 +673,206 @@ void ManipApp::DrawPadTab()
 	}
 }
 //--------------------------------------------------------------------------------------------------
+// DrawRow
+// Desc		: 一覧の1行を出す。名前の右に、説明を小さく出す 
+// Param	: 名前 
+//			: 説明 
+//			: 選んでいるか 
+//			: 画面の拡大率 
+// Return	: 押されたら true 
+//--------------------------------------------------------------------------------------------------
+static bool DrawRow(const char *name, const char *note, bool isSelected, f32 scale)
+{
+	bool result = ImGui::Selectable("##row", isSelected, 0, ImVec2(0.0f, ImGui::GetTextLineHeight() + (4.0f * scale)));
+	ImVec2 min = ImGui::GetItemRectMin();
+	ImVec2 max = ImGui::GetItemRectMax();
+	ImDrawList *draw = ImGui::GetWindowDrawList();
+	draw->AddText(ImVec2(min.x + (10.0f * scale), min.y + (4.0f * scale)), ImGui::GetColorU32(ImGuiCol_Text), name);
+	ImGui::PushFont(nullptr, FONT_SMALL);
+	f32 w = ImGui::CalcTextSize(note).x;
+	draw->AddText(ImVec2(max.x - w - (10.0f * scale), min.y + (8.0f * scale)), ImGui::GetColorU32(COLOR_DIM), note);
+	ImGui::PopFont();
+	return (result);
+}
+//--------------------------------------------------------------------------------------------------
+// MemoryNote
+// Desc		: バックアップメモリの説明 
+// Param	: バックアップメモリ 
+// Return	: 説明 
+//--------------------------------------------------------------------------------------------------
+static std::string MemoryNote(const SaveData::MEMORY &memory)
+{
+	if (memory.path.empty()) {
+		return ("使わない設定です");
+	}
+	if (memory.sizeKb == 0) {
+		return ("次の起動で作られます");
+	}
+	std::string size = std::to_string(memory.sizeKb) + "KB  ";
+	return (size + ((memory.count < 0) ? "初期化されていません" : "データ " + std::to_string(memory.count) + "個"));
+}
+//--------------------------------------------------------------------------------------------------
+// DrawSaveTab
+// Desc		: セーブデータの画面。動いている間は、触れない 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawSaveTab()
+{
+	ImGui::BeginDisabled(mRunning);
+	DrawCards();
+	DrawArchives();
+	ImGui::EndDisabled();
+}
+//--------------------------------------------------------------------------------------------------
+// DrawCards
+// Desc		: カードを選ぶところ 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawCards()
+{
+	ImGui::Text("内蔵");
+	ImGui::SameLine();
+	ImGui::TextColored(COLOR_DIM, "%s", MemoryNote(mSaveData.sram()).c_str());
+
+	std::string card = mSettings.card();
+	const std::vector<SaveData::MEMORY> &cards = mSaveData.cards();
+	std::string select = card;
+	ImGui::BeginChild("cards", ImVec2(0.0f, CARDS_H * mScale), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
+	for (s32 i = -1; i < (s32)cards.size(); i++) {
+		ImGui::PushID(i);
+		std::string path = (i < 0) ? "" : cards[i].path;
+		if (DrawRow((i < 0) ? "カードを挿さない" : cards[i].name.c_str(), (i < 0) ? "" : MemoryNote(cards[i]).c_str(),
+			(path == card), mScale)) {
+			select = path;
+		}
+		ImGui::PopID();
+	}
+	ImGui::EndChild();
+	if (select != card) {
+		mSettings.setCard(select);
+		Save();
+	}
+	if (ImGui::Button("新しいカード…")) {
+		mCardName[0] = 0;
+		mIsNewCard = true;
+	}
+}
+//--------------------------------------------------------------------------------------------------
+// DrawArchives
+// Desc		: 控えを取る、戻すところ 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawArchives()
+{
+	ImGui::Separator();
+	ImGui::Text("控え");
+	ImGui::SameLine();
+	ImGui::TextColored(COLOR_DIM, "内蔵と、全部のカードを、まるごと残します");
+
+	const std::vector<SaveData::ARCHIVE> &archives = mSaveData.archives();
+	ImGui::BeginChild("archives", ImVec2(0.0f, -ARCHIVE_FOOT_H * mScale), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
+	for (s32 i = 0; i < (s32)archives.size(); i++) {
+		ImGui::PushID(i);
+		if (DrawRow(archives[i].name.c_str(), "", mArchive == i, mScale)) {
+			mArchive = i;
+		}
+		ImGui::PopID();
+	}
+	ImGui::EndChild();
+
+	if (ImGui::Button("控えを取る")) {
+		if (!mSaveData.backup()) {
+			ShowMessage(mSaveData.error());
+		}
+		LoadSaveData();
+	}
+	ImGui::SameLine();
+	ImGui::BeginDisabled(mArchive < 0);
+	if (ImGui::Button("選んだ控えに戻す…")) {
+		mIsRestore = true;
+	}
+	ImGui::EndDisabled();
+}
+//--------------------------------------------------------------------------------------------------
+// DrawNewCard
+// Desc		: 新しいカードの名前を聞く 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawNewCard()
+{
+	if (mIsNewCard && !ImGui::IsPopupOpen("newcard")) {
+		ImGui::OpenPopup("newcard");
+	}
+	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	if (!ImGui::BeginPopupModal("newcard", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+		return;
+	}
+	ImGui::TextUnformatted("新しいカードの名前（128KB。初期化して作ります）");
+	if (ImGui::IsWindowAppearing()) {
+		ImGui::SetKeyboardFocusHere();
+	}
+	ImGui::SetNextItemWidth(480.0f * mScale);
+	bool isOk = ImGui::InputText("##name", mCardName, sizeof(mCardName), ImGuiInputTextFlags_EnterReturnsTrue);
+	isOk = ImGui::Button("作る", ImVec2(160.0f * mScale, 0.0f)) || isOk;
+	ImGui::SameLine();
+	if (ImGui::Button("やめる", ImVec2(160.0f * mScale, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+		mIsNewCard = false;
+	}
+	if (isOk && mIsNewCard) {
+		mIsNewCard = false;
+		std::string path;
+		if (mSaveData.createCard(mCardName, &path)) {
+			mSettings.setCard(path);
+			Save();
+			LoadSaveData();
+		}
+		else {
+			ShowMessage(mSaveData.error());
+		}
+	}
+	if (!mIsNewCard) {
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
+}
+//--------------------------------------------------------------------------------------------------
+// DrawRestore
+// Desc		: 控えに戻してよいか聞く 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::DrawRestore()
+{
+	if (mIsRestore && !ImGui::IsPopupOpen("restore")) {
+		ImGui::OpenPopup("restore");
+	}
+	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	if (!ImGui::BeginPopupModal("restore", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+		return;
+	}
+	const std::string name = (mArchive < 0) ? "" : mSaveData.archives()[mArchive].name;
+	ImGui::TextColored(COLOR_GOLD, "%s", name.c_str());
+	ImGui::TextUnformatted("内蔵とカードを、この控えに戻します。\n今のものも、戻す前に控えを取ります。");
+	ImGui::Dummy(ImVec2(0.0f, 6.0f * mScale));
+	if (ImGui::Button("戻す", ImVec2(160.0f * mScale, 0.0f))) {
+		mIsRestore = false;
+		ShowMessage(mSaveData.restore(mArchive) ? "戻しました。" : mSaveData.error());
+		LoadSaveData();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("やめる", ImVec2(160.0f * mScale, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+		mIsRestore = false;
+	}
+	if (!mIsRestore) {
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
+}
+//--------------------------------------------------------------------------------------------------
 // DrawLaunch
 // Desc		: 右の、起動するところ。動いている間は、ディスクの交換とリセットになる 
 // Param	: なし 
@@ -689,7 +907,7 @@ void ManipApp::DrawLaunch()
 	}
 	ImGui::TextColored(COLOR_DIM, mRunning ? "入っている CD: %s" : "CD: %s", disc.empty() ? "なし" : DiscName(disc).c_str());
 	if (mRunning) {
-		ImGui::TextColored(COLOR_DIM, "パッドの変更は、次に起動したときから使われます。");
+		ImGui::TextColored(COLOR_DIM, "パッドの変更は、次の起動から使われます。セーブデータの操作は、終わってからできます。");
 	}
 	ImGui::PopTextWrapPos();
 	ImGui::PopFont();
@@ -894,6 +1112,7 @@ void ManipApp::CheckProcess()
 	}
 	mRunning = false;
 	mControl.stop();
+	mIsSaveShown = false;			// 画面に出していれば、調べ直す 
 	if (mHuz.exitCode() == 0) {
 		return;
 	}
@@ -915,6 +1134,17 @@ void ManipApp::CheckProcess()
 void ManipApp::ShowMessage(const std::string &text)
 {
 	mMessage = text;
+}
+//--------------------------------------------------------------------------------------------------
+// LoadSaveData
+// Desc		: セーブデータの今の状態を調べる 
+// Param	: なし 
+// Return	: なし 
+//--------------------------------------------------------------------------------------------------
+void ManipApp::LoadSaveData()
+{
+	mArchive = -1;
+	mSaveData.load(mHome, mSettings.sram(), mSettings.card());
 }
 //--------------------------------------------------------------------------------------------------
 // SetInput

@@ -48,6 +48,11 @@ public:
 	void selectDisc(s32 index);
 	std::string fullPath(const std::string &path) const;
 
+	// バックアップメモリのファイル。空なら、なし 
+	std::string sram() const;
+	std::string card() const;
+	void setCard(const std::string &path);
+
 	// 動いている huz を操作するための、ポート番号。設定で止めてあれば 0 
 	s32 controlPort(bool isDev) const;
 

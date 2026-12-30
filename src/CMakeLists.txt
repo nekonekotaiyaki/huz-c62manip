@@ -9,6 +9,8 @@ add_library(c62manip_core STATIC
 	app/hostos.cpp
 	app/padcapture.h
 	app/padcapture.cpp
+	app/savedata.h
+	app/savedata.cpp
 	app/settings.h
 	app/settings.cpp
 )
